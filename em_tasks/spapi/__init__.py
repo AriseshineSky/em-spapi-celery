@@ -181,7 +181,11 @@ class Spapi():
             if asin in offers:
               continue
 
-            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now}
+            # 'missing' tells em_tasks.source_offers that the response said
+            # nothing about this ASIN (not out of stock). save_item_offers
+            # writes only asin / offers / summary / errors / time to ES, so the
+            # key never reaches the lowest_offer_listings index.
+            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now, 'missing': True}
 
         break
       except SellingApiBadRequestException as e:
