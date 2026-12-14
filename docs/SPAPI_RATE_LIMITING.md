@@ -378,7 +378,7 @@ raise Reject(str(e), requeue=True)
 
 **Catalog** 同样 `Reject(requeue=True)`，无 250 次告警计数。
 
-403 / `AuthorizationError`：Telegram + `app.control.broadcast('shutdown')` 关闭**当前 host 的 worker** + requeue。
+403 / `AuthorizationError`：**仅 Offer task** 如此（`spapi_update_item_offers_task.py:6,39` 显式 import 并捕获）→ Telegram + `app.control.broadcast('shutdown')` 关闭**当前 host 的 worker** + requeue。Catalog task 只捕获 `SellingApiForbiddenException`，`AuthorizationError` 落入 `except Exception → Ignore()`：**无** Telegram、**无** shutdown、**不** requeue。
 
 ---
 
@@ -400,7 +400,7 @@ if self.last_send_time:
 - 仅当 CLI 传入 `-q/--qps` 时生效
 - **单 Sender 进程**内的相邻 `apply_async` 间隔
 - 多个 Sender 同时跑时 **互不协调**
-- 未传 `-q` 时无 sleep，按 ES/文件读取速度尽快入队
+- 未传 `-q` 时**当前代码会崩**：`qps` 默认 `None`，第 2 个 chunk（首条已设 `last_send_time`）执行 `1 / None` 抛 `TypeError`。所以对该 sender 而言「不传 -q = 尽快入队」并不成立，处理 >20 个 ASIN 时必须带 `-q`
 
 ### 5.2 队列深度背压
 

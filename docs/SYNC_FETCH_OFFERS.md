@@ -164,7 +164,7 @@ def fetch_item_offers_sync_impl(marketplace, condition, asins, batch_size=20):
 
 **Celery 路径：** 异常在 `em_celery/tasks/spapi_update_item_offers_task.py` 被捕获 → `Reject(requeue=True)` 或 `Ignore()`，消息回到 broker 或丢弃。
 
-**同步路径：** 异常直接从 `task.run()` 抛出到 CLI 进程，**脚本退出**（非零 exit code），**不会**写入 Redis 队列。
+**同步路径：** 仅 `SellingApiForbiddenException`（及未捕获异常，如 `AuthorizationError`）从 `task.run()` 抛到 CLI 进程，脚本以**非零 exit code** 退出；`exceptions_to_retry` 在 `run()` 内进入 `while True: sleep(3)` 无限重试（不退出）；`SellingApiInvalidAsinException` / `SellingApiBadRequestException` / `exceptions_not_retry` 直接 `break`，返回**正常 exit 0**（只记 `[OffersFetched]`/api_failed 统计）。两条路径都**不会**写入 Redis 队列。
 
 ---
 

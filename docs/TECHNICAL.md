@@ -111,7 +111,7 @@ flowchart LR
 
     subgraph vendor["vendor（基础设施）"]
         DS[dropshipping<br/>SP-API 封装 / Offer ES]
-        CM[cmutils<br/>INI 配置加载]
+        CM[cmutils<br/>logger]
     end
 
     CLI --> CW
@@ -127,7 +127,7 @@ flowchart LR
 | `em_celery/` | Celery 应用、Task 薄包装、CLI Sender、全局配置工厂 |
 | `em_tasks/` | SP-API 调用、解析、ES 读写、任务业务逻辑 |
 | `vendor/dropshipping/` | SP-API 客户端封装、`EsOfferService`、ASIN 校验 |
-| `vendor/cmutils/` | `IniConfigLoader`、日志工具 |
+| `vendor/cmutils/` | `logger`（应用实际使用的 `IniConfigLoader` 在 `em_celery/utils/config_loaders.py`，非本包） |
 | `local_dev/` | 本地 Redis/ES、冒烟脚本、worker 启动脚本 |
 | `docs/` | 技术文档（见上方专题文档表） |
 
@@ -289,7 +289,7 @@ flowchart LR
 
 | 命令 | 说明 | 主要参数 |
 |------|------|----------|
-| `spapi_catalog_items_task_sender` | 从文件读 ASIN，发送 catalog 任务 | `-b` broker（必填）、`-m` marketplace、`-t` TTL 小时、`-f` 强制、`-q` QPS、`asins_path` |
+| `spapi_catalog_items_task_sender` | 从文件读 ASIN，发送 catalog 任务 | `-b` broker（可选，缺省读 `BROKER_URL`，二者至少其一）、`-m` marketplace、`-t` TTL 小时、`-f` 强制、`-q` QPS、`asins_path` |
 | `spapi_item_offers_task_sender` | 从文件读 ASIN，发送 offer 任务 | 同上 + `-c` condition（默认 `new`） |
 
 ### 5.2 Elasticsearch 数据源（单 marketplace）
@@ -305,7 +305,7 @@ flowchart LR
 
 | 命令 | marketplace 列表 |
 |------|-------------------|
-| `spapi_all_catalog_items_task_send_from_es` | us, uk, de, es, it, jp, ca, mx, ae, in, fr, pl, be, nl |
+| `spapi_all_catalog_items_task_send_from_es` | us, uk, de, es, it, jp, ca, mx, ae, in, fr, pl, be, nl, sg（15 个） |
 | `spapi_all_item_offers_task_send_from_es` | 同上 |
 
 队列控制：长度 ≤100 才发送；≥10000 停止；日本 catalog 每批 10 ASIN，其余 20。
@@ -469,13 +469,16 @@ Offer 任务在累计 250 次 `Reject` 后会发 Telegram 重置通知。
 | `[spapi]` | `lwa_refresh_token`, `lwa_client_id`, `lwa_client_secret` | SP-API LWA OAuth 凭证（见 [SPAPI_CORE.md §2](./SPAPI_CORE.md#22-依据为何不需要-aws_access_key--aws_secret_key)） |
 | `[product_service]` | `host`, `port`, `user`, `password` | Catalog ES（**7.17.10**） |
 | `[offer_service]` | `host`, `port`, `user`, `password` | Offer ES（**7.17.10**） |
+| `[telegram]` | `api_token`, `group_chat_id` | 异常告警（可被 `TELEGRAM_BOT_TOKEN` / `TELEGRAM_GROUP_CHAT_ID` 覆盖；缺 `api_token` 时不启用） |
+
 ### 9.3 环境变量
 
 | 变量 | 用途 |
 |------|------|
-| `BROKER_URL` | Celery Redis broker（Worker 与 Sender **必须**设置；见 `/etc/conf.d/em_celery`） |
+| `BROKER_URL` | Celery Redis broker（Worker **必须**设置；Sender 可用 `-b/--broker_url` 代替；见 `/etc/conf.d/em_celery`） |
 | `ENV` | `em_tasks` 日志级别：`dev` → DEBUG，否则 INFO |
 | `MARKETPLACE` | `run_local_worker.sh` 队列后缀（**必填**，如 `US`） |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_GROUP_CHAT_ID` | `[telegram]` 段的回退值 |
 
 ---
 
@@ -530,7 +533,7 @@ flowchart TB
 | 包 | 主要用途 |
 |----|----------|
 | `dropshipping` | SP-API 封装、`EsOfferService`、`is_asin_valid`、`es_retry` |
-| `cmutils` | `IniConfigLoader` |
+| `cmutils` | `logger`（`IniConfigLoader` 为仓库内 `em_celery/utils/config_loaders.py` 的实现） |
 | `celery[redis]` | 异步任务 |
 | `click` | CLI |
 | `pint` | catalog 尺寸/重量单位换算 |
@@ -543,32 +546,45 @@ flowchart TB
 em-spapi-celery/
 ├── pyproject.toml              # uv 依赖、CLI 入口、包发现
 ├── .python-version             # Python 3.12
+├── spapi_fetch_offers.py       # 同步脚本入口（兼容旧调用）
 ├── em_celery/
 │   ├── worker.py               # Celery app + autodiscover_tasks
 │   ├── config.py               # Celery 配置（含 priority）
 │   ├── runtime.py              # 生产 worker 队列/并发解析
+│   ├── paths.py                # config/log/data 路径解析
 │   ├── __init__.py             # get_config / get_*_service
 │   ├── scheduling/             # 优先级队列（Celery 官方 Redis priority）
 │   ├── tasks/
 │   │   ├── __init__.py         # 显式导出已注册 task
 │   │   ├── base.py             # BaseTask
+│   │   ├── worker_meta.py      # worker_id / pid 元数据
 │   │   ├── spapi_update_catalog_items_task.py
 │   │   └── spapi_update_item_offers_task.py
-│   └── tools/                  # 7 个 CLI Sender
+│   ├── tools/                  # 8 个 CLI 入口（7 个 Sender + telegram_test_send）
+│   └── utils/                  # IniConfigLoader、TelegramBot、amz_offers_updater
 ├── em_tasks/
 │   ├── spapi/                  # Spapi 客户端 + parser
-│   ├── tasks/                  # SpapiUpdate*Task 实现
+│   ├── tasks/                  # SpapiUpdate*Task 实现 + task_stats_doc.py
 │   └── utils/product_service.py
 ├── vendor/
 │   ├── dropshipping/
 │   └── cmutils/
+├── deploy/                     # VPS 部署（install.sh、systemd、conf.d）
 ├── local_dev/                  # 本地测试工具
-├── tests/scheduling/           # 优先级队列测试
+├── tests/
+│   ├── tasks/                  # task 业务逻辑单测
+│   ├── scheduling/             # 优先级队列测试
+│   ├── tools/                  # Sender / offer service 测试
+│   └── integration/            # 需真实 ES / 凭证
 └── docs/
     ├── TECHNICAL.md            # 本文档
     ├── ENTRY_POINTS.md         # 程序入口指南
     ├── OFFER_PIPELINE.md       # Offer 端到端流程
-    └── PRIORITY_QUEUE.md       # 优先级队列机制
+    ├── PRIORITY_QUEUE.md       # 优先级队列机制
+    ├── SPAPI_CORE.md           # SP-API 客户端与请求约束
+    ├── SPAPI_AUTH_ISOLATION.md # 授权隔离
+    ├── SPAPI_RATE_LIMITING.md  # 限流与重试
+    └── SYNC_FETCH_OFFERS.md    # 同步拉取脚本
 ```
 
 ---

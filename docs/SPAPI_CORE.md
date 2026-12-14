@@ -221,7 +221,7 @@ responses = sp_products_api.get_item_offers_batch(requests)
 
 约束：
 
-- 每批 ASIN 数量：**最多 20**（Sender / Celery task / sync CLI 均按 20 切分）
+- 每批 ASIN 数量：**最多 20**（由 Sender / sync CLI 切分：Sender 固定 20，`spapi_all_catalog_items_task_send_from_es` 对 JP 用 10；Celery task 层**不切分**，原样透传）
 - `condition` 传入 task 时为 `new` 等小写；SP-API 侧按 `ItemCondition` 字段发送
 
 ### 4.2 原始响应结构（概念）

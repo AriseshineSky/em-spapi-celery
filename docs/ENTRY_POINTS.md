@@ -26,10 +26,12 @@ flowchart LR
     BIZ["em_tasks/tasks/*.py"]
   end
 
-  CLI --> Q0 & Q9
-  SMOKE --> Q0
+  CLI --> Q9
+  SMOKE --> Q9
   Q0 & Q9 --> WORKER --> WRAP --> BIZ
 ```
+
+所有 Sender 与 `smoke_test_dispatch.py` 都不传 `priority`，因此按 `task_default_priority = 9`（bulk）落入 `:9` 子队列；`Q0`（priority 0）只能由显式 `dispatch_task(..., priority=0)` 或外部 producer 供给。
 
 | 角色 | 做什么 | 典型入口 |
 |------|--------|----------|
@@ -76,7 +78,7 @@ celery -A em_celery.worker worker \
 
 ### 2.3 Worker 进程初始化
 
-`em_celery/worker.py` 中 `@worker_process_init.connect` 在每个 fork 子进程里预创建 ES 统计索引（catalog / offer task stats）。
+`em_celery/worker.py` 中 `@worker_process_init.connect` 在每个 fork 子进程里预创建 ES 索引：`spapi_item_catalog_task_stats`、`spapi_item_offers_task_stats`，以及 offer missing-ASIN 索引 `spapi_item_offers_missing_asins`（仅预创建，当前无写入方）。
 
 ---
 
@@ -131,8 +133,10 @@ class Spapi*TaskSender:
 
 import 该模块时会：
 
-1. 加载 `~/.em_celery/config.ini`
-2. 注册无效 ASIN 信号处理
+1. 注册无效 ASIN 信号处理（`dispatcher.connect(save_error_asins, signal=invalid_asin)`）
+2. 配置 logging
+
+`~/.em_celery/config.ini` 为**懒加载**：`_cfg` 初始为 `None`，首次调用 `get_config()`（即任一 `get_*_service()`）时才读取；配置缺失或错误时报错的时机也在此刻。
 
 对外工厂函数：
 
@@ -195,7 +199,8 @@ Celery 包装层依赖 `em_celery/tasks/base.py` 的 `BaseTask`，懒加载 `spa
 | `local_dev/smoke_test_dispatch.py` | L1 入队冒烟 | ✓ | ✗ | ✗ |
 | `local_dev/inspect_queue.py` | 查看/清空队列（含优先级子队列） | ✓ | ✗ | ✗ |
 | `local_dev/run_local_worker.sh` | 启动本地 worker | ✓ | ✓* | ✓* |
-| `tests/scheduling/test_priority*.py` | 优先级单元/集成测试 | ✓ | ✗ | ✗ |
+| `tests/scheduling/test_priority.py` | 优先级映射单测（离线） | ✗ | ✗ | ✗ |
+| `tests/scheduling/test_priority_integration.py` | 优先级集成测试（无 Redis 自动 skip） | ✓ | ✗ | ✗ |
 
 \* Worker 执行 task 时才需要 ES / SP-API；仅验证「取到 task」则 L1 足够。
 

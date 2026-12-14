@@ -179,7 +179,7 @@ def spapi_update_item_offers(self, marketplace, asins, condition='new', ttl=24, 
     except (SellingApiForbiddenException, AuthorizationError):
         # Telegram 告警 + 广播 shutdown + Reject(requeue=True)
     except exceptions_to_retry:
-        # Reject(requeue=True)，累计 250 次发 Telegram
+        # Reject(requeue=True)，累计**超过** 250 次（即第 251 次）发 Telegram
     except exceptions_not_retry:
         # Ignore（丢弃）
     except Exception:
@@ -220,7 +220,7 @@ offers = self.spapi.get_item_offers_batch(self.marketplace, self.asins, self.con
 | `SellingApiForbiddenException` | 向上抛出，由 Celery 层处理 |
 | `exceptions_not_retry` | break |
 
-SP-API 类内部还有最多 12 次重试（Layer 1，sleep 递增）。
+SP-API 类内部还有最多 12 次重试（Layer 1，sleep **递减**：`sleep(max_retries)` 后 `max_retries -= 1`，即 12s→1s）。
 
 ### 6.2 API 完全失败
 
@@ -248,7 +248,7 @@ result = self.offer_service.save_item_offers(
 | 索引名 | `lowest_offer_listings_{marketplace}_{condition}` |
 | condition | `new` 保持；其他归一为 `any` |
 | 文档 `_id` | ASIN |
-| `_source` 字段 | `asin`, `offers` (JSON string), `summary` (JSON string), `time` (UTC 写入时刻) |
+| `_source` 字段 | `asin`, `offers` (JSON string), `summary` (JSON string), `time` (UTC 写入时刻)；出错 ASIN 额外带 `errors` |
 
 示例索引：`lowest_offer_listings_us_new`
 
