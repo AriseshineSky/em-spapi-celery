@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Single-ASIN offer fetch via getItemOffers must match the batch path."""
 
-import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -176,29 +175,64 @@ class SingleItemOfferTaskTest(unittest.TestCase):
         None, None, 'us', ['B000000001', 'B000000002'], 'new', single=True)
 
 
-class SingleItemOfferCliTest(unittest.TestCase):
+class SingleItemOfferCeleryTaskTest(unittest.TestCase):
 
-  def test_cli_writes_es_and_prints_result(self):
+  def test_task_runs_business_task_in_single_mode(self):
+    from em_celery.tasks import spapi_update_item_offers_task as mod
+
+    self_ = mock.MagicMock()
+    self_.request.hostname = 'offer-worker@testhost'
+    with mock.patch.object(mod, 'build_worker_meta', return_value={'worker_id': 'w', 'pid': 1}), \
+         mock.patch.object(mod, 'SpapiUpdateItemOffersTask') as MockBiz:
+      fn = mod.spapi_update_single_item_offer._get_current_object().run.__func__
+      fn(self_, 'us', ASIN, 'new')
+
+    MockBiz.assert_called_once_with(
+      self_.spapi,
+      self_.offer_service,
+      'us',
+      [ASIN],
+      'new',
+      product_service=self_.product_service,
+      worker={'worker_id': 'w', 'pid': 1},
+      single=True,
+    )
+    MockBiz.return_value.run.assert_called_once_with()
+
+
+class SingleItemOfferSenderCliTest(unittest.TestCase):
+
+  def test_cli_enqueues_single_task_on_offer_queue(self):
     from em_celery.tools import spapi_fetch_item_offers as tool
 
-    spapi, _ = build_spapi(_single_payload())
-    offer_service = FakeOfferService()
-
-    with mock.patch.object(tool, 'get_spapi', return_value=spapi), \
-         mock.patch.object(tool, 'get_offer_service', return_value=offer_service):
-      result = CliRunner().invoke(tool.fetch_item_offers, ['-m', 'us', '-a', ASIN])
+    with mock.patch.object(tool, 'configure_sender'), \
+         mock.patch.object(tool, 'normalize_broker', return_value='redis://broker/0'), \
+         mock.patch.object(tool, 'broker_connection', return_value='conn') as mock_conn, \
+         mock.patch.object(tool, 'spapi_update_single_item_offer') as mock_task:
+      mock_task.apply_async.return_value.id = 'task-123'
+      result = CliRunner().invoke(
+        tool.fetch_item_offers, ['-b', 'redis://broker/0', '-m', 'us', '-a', ASIN])
 
     self.assertEqual(0, result.exit_code, result.output)
-    printed = json.loads(result.output)
-    self.assertEqual([ASIN], list(printed.keys()))
-    self.assertEqual(2, len(printed[ASIN]['offers']))
-    self.assertEqual(1, len(offer_service.saved))
+    mock_conn.assert_called_once_with('redis://broker/0')
+    mock_task.apply_async.assert_called_once_with(
+      args=('us', ASIN, 'new'),
+      queue='SpapiItemOffersUpdate_US',
+      connection='conn',
+    )
 
   def test_cli_rejects_invalid_asin(self):
     from em_celery.tools import spapi_fetch_item_offers as tool
 
-    result = CliRunner().invoke(tool.fetch_item_offers, ['-a', 'bad'])
+    with mock.patch.object(tool, 'configure_sender'), \
+         mock.patch.object(tool, 'normalize_broker', return_value='redis://broker/0'), \
+         mock.patch.object(tool, 'broker_connection'), \
+         mock.patch.object(tool, 'spapi_update_single_item_offer') as mock_task:
+      result = CliRunner().invoke(
+        tool.fetch_item_offers, ['-b', 'redis://broker/0', '-a', 'bad'])
+
     self.assertEqual(1, result.exit_code)
+    mock_task.apply_async.assert_not_called()
 
 
 if __name__ == '__main__':

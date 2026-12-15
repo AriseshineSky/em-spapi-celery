@@ -237,6 +237,7 @@ from em_celery.tasks.spapi_update_item_offers_task import spapi_update_item_offe
 |--------|------|------|------|--------|
 | `em_celery.tasks.spapi_update_catalog_items_task.spapi_update_catalog_items` | `SpapiCatalogItemsUpdate_{MARKETPLACE}` | `2/s` | `marketplace, asins[, ttl, force, callback]` | `SpapiUpdateCatalogItemsTask` |
 | `em_celery.tasks.spapi_update_item_offers_task.spapi_update_item_offers` | `SpapiItemOffersUpdate_{MARKETPLACE}` | `6/m` | `marketplace, asins[, condition, ttl, force, callback]` | `SpapiUpdateItemOffersTask` |
+| `em_celery.tasks.spapi_update_item_offers_task.spapi_update_single_item_offer` | `SpapiItemOffersUpdate_{MARKETPLACE}`（复用同一队列） | `30/m` | `marketplace, asin[, condition]` | `SpapiUpdateItemOffersTask(single=True)` |
 
 > **说明**：Celery 任务签名中的 `ttl` / `force` / `callback` 在 Worker 侧**未使用**；TTL 过滤仅在 Sender 端完成。
 
@@ -315,7 +316,7 @@ flowchart LR
 | 命令 | 说明 |
 |------|------|
 | `spapi_fetch_item_offers_sync` | 直接调用 `SpapiUpdateItemOffersTask.run()` 写 ES；**不读 Redis 队列** |
-| `spapi_fetch_item_offers` | 单 ASIN 走 `getItemOffers`（非 batch，0.5 req/s）；写 ES 并打印转换后的 JSON |
+| `spapi_fetch_item_offers` | 投递单 ASIN `spapi_update_single_item_offer` 任务到 `SpapiItemOffersUpdate_{MP}`（复用 offer 队列）；由 offer worker 调 `getItemOffers`（0.5 req/s）写 ES |
 
 详见 [SYNC_FETCH_OFFERS.md](./SYNC_FETCH_OFFERS.md)。
 

@@ -17,7 +17,7 @@ SP-API 对每个 **Developer App + Seller 凭证 + API 操作** 有 Usage Plan�
 | API | Task | 每次 task 的 HTTP 调用 |
 |-----|------|------------------------|
 | Products `getItemOffersBatch` | `spapi_update_item_offers` | **1 次** batch（最多 20 ASIN） |
-| Products `getItemOffers` | `spapi_fetch_item_offers`（单 ASIN CLI） | **1 次**（1 ASIN） |
+| Products `getItemOffers` | `spapi_update_single_item_offer`（CLI `spapi_fetch_item_offers` 入队） | **1 次**（1 ASIN） |
 | Catalog `searchCatalogItems` | `spapi_update_catalog_items` | **1 次**（最多 20 ASIN） |
 
 Amazon 的配额是**全局**的：同一套 `[spapi]` 凭证下，所有 Worker 进程、所有主机、同步脚本 `spapi_fetch_item_offers_sync` 的请求**加在一起**都计入同一 Usage Plan。

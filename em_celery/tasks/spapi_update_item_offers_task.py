@@ -23,17 +23,7 @@ from em_celery.worker import app
 logger = get_task_logger(__name__)
 
 
-@app.task(base=BaseTask, bind=True, acks_late=True, rate_limit='6/m')
-def spapi_update_item_offers(self, marketplace, asins, condition='new', ttl=24, force=False, callback=None):
-  task = SpapiUpdateItemOffersTask(
-    self.spapi,
-    self.offer_service,
-    marketplace,
-    asins,
-    condition,
-    product_service=self.product_service,
-    worker=build_worker_meta(self.request),
-  )
+def _run_offer_task(self, task, api_label='GetItemOffersBatch'):
   try:
     task.run()
   except (SellingApiForbiddenException, AuthorizationError) as e:
@@ -42,7 +32,7 @@ def spapi_update_item_offers(self, marketplace, asins, condition='new', ttl=24, 
     try:
       self.bot.send_message(
         self.group_chat_id,
-        "[SellingApiForbidden] Host: {}, API: GetItemOffersBatch\n".format(self.request.hostname)
+        "[SellingApiForbidden] Host: {}, API: {}\n".format(self.request.hostname, api_label)
       )
     except:
       pass
@@ -53,8 +43,8 @@ def spapi_update_item_offers(self, marketplace, asins, condition='new', ttl=24, 
     self.rejected_tasks_cnt += 1
     if self.rejected_tasks_cnt > 250:
       try:
-        message = "[SpapiItemOffersRejectedReset] Host: {}, API: GetItemOffersBatch, Error: {}\n".format(
-          self.request.hostname, str(e))
+        message = "[SpapiItemOffersRejectedReset] Host: {}, API: {}, Error: {}\n".format(
+          self.request.hostname, api_label, str(e))
         self.bot.send_message(self.group_chat_id, message)
       except:
         pass
@@ -69,3 +59,32 @@ def spapi_update_item_offers(self, marketplace, asins, condition='new', ttl=24, 
   except Exception as e:
     logger.exception(e)
     raise Ignore()
+
+
+@app.task(base=BaseTask, bind=True, acks_late=True, rate_limit='6/m')
+def spapi_update_item_offers(self, marketplace, asins, condition='new', ttl=24, force=False, callback=None):
+  task = SpapiUpdateItemOffersTask(
+    self.spapi,
+    self.offer_service,
+    marketplace,
+    asins,
+    condition,
+    product_service=self.product_service,
+    worker=build_worker_meta(self.request),
+  )
+  _run_offer_task(self, task, api_label='GetItemOffersBatch')
+
+
+@app.task(base=BaseTask, bind=True, acks_late=True, rate_limit='30/m')
+def spapi_update_single_item_offer(self, marketplace, asin, condition='new'):
+  task = SpapiUpdateItemOffersTask(
+    self.spapi,
+    self.offer_service,
+    marketplace,
+    [asin],
+    condition,
+    product_service=self.product_service,
+    worker=build_worker_meta(self.request),
+    single=True,
+  )
+  _run_offer_task(self, task, api_label='GetItemOffers')
