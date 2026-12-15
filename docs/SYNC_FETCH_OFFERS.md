@@ -195,7 +195,12 @@ spapi_fetch_item_offers_sync -m uk local_dev/sample_asins.txt
 
 # 指定 condition、batch size
 spapi_fetch_item_offers_sync -m ca -c new -b 10 -a B0XXXXXX
+
+# 单 ASIN（走 getItemOffers 非 batch 接口，0.5 req/s；写 ES 并打印结果）
+spapi_fetch_item_offers -m us -a B0D1XD1ZV3
 ```
+
+`spapi_fetch_item_offers` 是单 ASIN 变体：与 `spapi_fetch_item_offers_sync -a <一个 ASIN>` 的 ES 文档结构完全相同（同样经 `SpItemOfferBatchConverter`，`summary` 仍为 `''`），区别只在底层调用 `getItemOffers` 单条接口而非 batch 包装。
 
 **依赖：**
 
@@ -232,6 +237,7 @@ A：Sender 只**入队**（还可做 ES TTL 过滤）；同步脚本**立即执�
 
 ```
 em_celery/tools/spapi_fetch_item_offers_sync.py   ← CLI 入口 + fetch_item_offers_sync_impl
+em_celery/tools/spapi_fetch_item_offers.py        ← 单 ASIN CLI 入口（getItemOffers）
 em_tasks/tasks/spapi_update_item_offers_task.py   ← SpapiUpdateItemOffersTask.run()
 em_tasks/spapi/__init__.py                        ← Spapi.get_item_offers_batch
 vendor/dropshipping/.../offer_services.py         ← EsOfferService.save_item_offers

@@ -315,11 +315,13 @@ flowchart LR
 | 命令 | 说明 |
 |------|------|
 | `spapi_fetch_item_offers_sync` | 直接调用 `SpapiUpdateItemOffersTask.run()` 写 ES；**不读 Redis 队列** |
+| `spapi_fetch_item_offers` | 单 ASIN 走 `getItemOffers`（非 batch，0.5 req/s）；写 ES 并打印转换后的 JSON |
 
 详见 [SYNC_FETCH_OFFERS.md](./SYNC_FETCH_OFFERS.md)。
 
 ```bash
 spapi_fetch_item_offers_sync -m us -a B0D1XD1ZV3
+spapi_fetch_item_offers -m us -a B0D1XD1ZV3
 ```
 
 ### 5.5 日志位置
@@ -341,6 +343,7 @@ Sender 自动写入：
 |------|--------|------|
 | `search_catalog_items(asins, marketplace)` | Catalog Items `search_catalog_items` | 最多 20 ASIN，内部最多重试 12 次 |
 | `get_item_offers_batch(marketplace, asins, condition)` | Products `get_item_offers_batch` | 经 `SpItemOfferBatchConverter` 转换 |
+| `get_item_offers(marketplace, asin, condition)` | Products `get_item_offers` | 单 ASIN，包装成 batch 结构后同样经 `SpItemOfferBatchConverter` 转换（ES 文档形状与 batch 路径一致） |
 
 支持 22 个 marketplace（`marketplaceIdList` / `marketplaceRegions`）。
 

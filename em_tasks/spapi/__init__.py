@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from datetime import datetime
+from types import SimpleNamespace
 import time
 
 # from sp_api.base.exceptions import SellingApiForbiddenException
@@ -181,6 +182,59 @@ class Spapi():
             if asin in offers:
               continue
 
+            offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now}
+
+        break
+      except SellingApiBadRequestException as e:
+        if 'invalid ASIN' in e.message:
+          raise SellingApiInvalidAsinException(e.error, e.headers)
+
+        raise e
+      except exceptions_not_retry as e:
+        if isinstance(e, SellingApiForbiddenException):
+          time.sleep(7)
+
+        raise e
+      except exceptions_to_retry as e:
+        time.sleep(max_retries)
+        max_retries -= 1
+
+        if max_retries <= 0:
+          raise e
+
+    return offers
+
+  def get_item_offers(self, marketplace, asin, condition='New', add_default_offer=True):
+    """Fetch offers for a single ASIN via the non-batch getItemOffers operation.
+
+    Wraps the single-item response into the batch envelope and reuses
+    SpItemOfferBatchConverter so the ES document shape is identical to the
+    batch path (including `summary` staying '' and gb -> uk ship-from).
+    """
+    marketplace = marketplace.upper()
+    marketplace_id = marketplaceIdList[marketplace]
+
+    sp_products_api = self.get_products_api(marketplace)
+
+    offers = None
+    now = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    max_retries = 12
+    while max_retries > 0:
+      try:
+        response = sp_products_api.get_item_offers(
+          asin, condition, MarketplaceId=marketplace_id)
+
+        batch_like = SimpleNamespace(payload={'responses': [{
+          'request': {
+            'Asin': asin,
+            'MarketplaceId': marketplace_id,
+            'ItemCondition': condition,
+          },
+          'body': {'payload': response.payload},
+        }]})
+        offers = self.sp_item_offer_batch_converter.convert(batch_like)
+        if offers and isinstance(offers, dict) and add_default_offer:
+          if asin not in offers:
             offers[asin] = {'asin': asin, 'offers': [], 'summary': '', 'time': now}
 
         break

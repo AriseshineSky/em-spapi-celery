@@ -66,6 +66,7 @@ class SpapiUpdateItemOffersTask():
     error_service=None,
     product_service=None,
     worker=None,
+    single=False,
   ):
     self.spapi = spapi
     self.error_service = error_service
@@ -75,6 +76,9 @@ class SpapiUpdateItemOffersTask():
     self.marketplace = marketplace.lower()
     self.asins = asins
     self.condition = condition.lower()
+    self.single = single
+    if self.single and len(self.asins) != 1:
+      raise ValueError('single offer mode requires exactly one ASIN')
     self.worker_id = worker["worker_id"] if worker else None
 
     if self.worker_id and self.worker_id not in SpapiUpdateItemOffersTask.task_stats:
@@ -94,7 +98,12 @@ class SpapiUpdateItemOffersTask():
     spapi_start_ms = now_ms()
     while True:
       try:
-        offers = self.spapi.get_item_offers_batch(self.marketplace, self.asins, self.condition)
+        if self.single:
+          offers = self.spapi.get_item_offers(
+            self.marketplace, self.asins[0], self.condition)
+        else:
+          offers = self.spapi.get_item_offers_batch(
+            self.marketplace, self.asins, self.condition)
         break
       except SellingApiForbiddenException as e:
         raise e
