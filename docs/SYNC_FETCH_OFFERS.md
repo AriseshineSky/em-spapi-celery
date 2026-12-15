@@ -200,7 +200,9 @@ spapi_fetch_item_offers_sync -m ca -c new -b 10 -a B0XXXXXX
 spapi_fetch_item_offers -m us -a B0D1XD1ZV3
 ```
 
-`spapi_fetch_item_offers` 是**异步变体**（不在本脚本内直接执行）：它向独立队列 `SpapiSingleItemOfferUpdate_{MP}` 投递任务 `spapi_update_single_item_offer`，由已监听该队列的 offer worker 消费并写 ES（部署时需把该队列加入 `CELERY_OFFER_QUEUES`）。底层调 `getItemOffers` 单条接口（非 batch），但 ES 文档结构与 batch 路径完全相同（同样经 `SpItemOfferBatchConverter`，`summary` 仍为 `''`）。
+`spapi_fetch_item_offers` 是**异步变体**（不在本脚本内直接执行）：它向独立队列 `SpapiSingleItemOfferUpdate_{MP}` 投递任务 `spapi_update_single_item_offer`，由已监听该队列的 offer worker 消费并写 ES（部署时需把该队列加入 `CELERY_OFFER_QUEUES`）。底层调 `getItemOffers` 单条接口（非 batch，请求形态见 [SPAPI_CORE.md §4.6](./SPAPI_CORE.md)），但 ES 文档结构与 batch 路径完全相同（同样经 `SpItemOfferBatchConverter`，`summary` 仍为 `''`）。
+
+> **无人订阅时不会报错**：CLI 在 `apply_async` 后直接返回成功，若 Worker 的 `CELERY_OFFER_QUEUES` 里没有该队列，消息会静静留在 Redis 里，表现为“命令成功但 ES 没数据”。排查：用 `local_dev/inspect_queue.py` 查 `SpapiSingleItemOfferUpdate_*` 的深度（含 `:0`–`:9` 子队列）。
 
 **依赖：**
 

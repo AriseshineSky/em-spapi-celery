@@ -196,11 +196,11 @@ marketplace 必须是 `base.Marketplaces` 中已知的代码（如 `US`、`UK`�
 
 ---
 
-## 4. Offer 请求：`get_item_offers_batch`
+## 4. Offer 请求：`get_item_offers_batch` / `get_item_offers`
 
-**入口：** `Spapi.get_item_offers_batch(marketplace, asins, condition='New')`  
-**业务调用方：** `SpapiUpdateItemOffersTask.run()`  
-**Amazon API：** Product Pricing — batch get item offers
+**入口：** `Spapi.get_item_offers_batch(marketplace, asins, condition='New')`（批量）/ `Spapi.get_item_offers(marketplace, asin, condition)`（单条，见 §4.6）  
+**业务调用方：** `SpapiUpdateItemOffersTask.run()`（`single=False` / `single=True`）  
+**Amazon API：** Product Pricing — batch get item offers / get item offers（**两个独立 operation**，配额各自计算）
 
 ### 4.1 请求如何构造
 
@@ -222,7 +222,7 @@ responses = sp_products_api.get_item_offers_batch(requests)
 约束：
 
 - 每批 ASIN 数量：**最多 20**（由 Sender / sync CLI 切分：Sender 固定 20，`spapi_all_catalog_items_task_send_from_es` 对 JP 用 10；Celery task 层**不切分**，原样透传）
-- `condition` 传入 task 时为 `new` 等小写；SP-API 侧按 `ItemCondition` 字段发送
+- `condition` 按 `ItemCondition` 字段**原样发送**（task 构造时已强制 `.lower()`，见 §4.6）；CLI 与 task 默认传 `new`，而 SDK 枚举为 `New`/`Used`/…——大小写风险与失败方式见 §4.6
 
 ### 4.2 原始响应结构（概念）
 
@@ -309,6 +309,52 @@ responses = sp_products_api.get_item_offers_batch(requests)
 - 文档 `_id` = ASIN
 - `_source.offers` / `_source.summary` 为 **JSON 字符串**
 - `_source.time` = 写入时刻 UTC
+
+### 4.6 单 ASIN 变体：`get_item_offers`
+
+**入口：** `Spapi.get_item_offers(marketplace, asin, condition)`（`em_tasks/spapi/__init__.py:207`）  
+**触发：** Celery task `spapi_update_single_item_offer`（`SpapiUpdateItemOffersTask(single=True)`）；入队方为 CLI `spapi_fetch_item_offers`  
+**Amazon API：** Product Pricing — `getItemOffers`（单条，**非 batch**）
+
+单条接口不走 batch 请求体，实际发出的请求（US 为例）：
+
+```http
+GET https://sellingpartnerapi-na.amazon.com/products/pricing/v0/items/B0D1XD1ZV3/offers?MarketplaceId=ATVPDKIKX0DER&ItemCondition=new
+host: sellingpartnerapi-na.amazon.com
+user-agent: <sp_api SDK>
+x-amz-access-token: <LWA access token>
+x-amz-date: 20261215T093000Z
+content-type: application/json
+```
+
+- **GET、无 body**；`Asin` 是 **path 参数**，所以一条 task 只能一个 ASIN（`single=True` 且 `len(asins) != 1` 直接 `ValueError`）
+- `MarketplaceId` 在 query；`CustomerType` 未传，服务端默认 `Consumer`
+- endpoint 由 marketplace 决定（US→`sellingpartnerapi-na`，UK/DE/BE→`eu`），逻辑在 SDK `Marketplaces`，不是本仓库硬编码
+- 鉴权只有 LWA `x-amz-access-token`，无 SigV4（§2.2）
+
+响应被包装成 batch 信封后复用同一个转换器，因此 ES 文档与 batch 路径**完全一致**：
+
+```python
+batch_like = SimpleNamespace(payload={'responses': [{
+    'request': {'Asin': asin, 'MarketplaceId': marketplace_id, 'ItemCondition': condition},
+    'body': {'payload': response.payload},
+}]})
+offers = self.sp_item_offer_batch_converter.convert(batch_like)
+```
+
+即同样写 `lowest_offer_listings_{mp}_{condition}`，`_id = asin`，`summary` 固定 `''`（§4.3–§4.5 适用）。
+
+> **`ItemCondition` 大小写未经验证**：CLI（`--condition` 默认 `new`）与 task 签名（`condition='new'`）都传小写，而 `SpapiUpdateItemOffersTask.__init__` 又强制 `self.condition = condition.lower()`（`em_tasks/tasks/spapi_update_item_offers_task.py:78`，batch 与 single 共用）——即使调用方传 `New` 也会被改成 `new`，无法在 CLI 侧绕过。SDK 文档列出的枚举是 `New` / `Used` / `Collectible` / `Refurbished` / `Club`。若 Amazon 区分大小写，失败是**静默**的：
+>
+> ```
+> 400 → SellingApiBadRequestException
+>   → SpapiUpdateItemOffersTask.run() 的 except 分支 break
+>   → offers=None → 只记 api_failed=1，不写 ES，不抛给 Celery
+> ```
+>
+> 表现为“该 ASIN 没有 offer”而不是报错。确认方式：一次真实单 ASIN 调用，或查生产 `spapi_item_offers_task_stats` 的 `api_failed` 比例。
+
+> 限流：该 operation 官方默认 **0.5 req/s、burst 1**（SDK docstring 同值），与本仓库 `rate_limit='30/m'` 数值相等，但属**两套独立的桶**（客户端桶仅单 Worker 实例生效），见 [SPAPI_RATE_LIMITING.md §1.4](./SPAPI_RATE_LIMITING.md) 与 §8.2。
 
 ---
 
@@ -402,7 +448,7 @@ flowchart TD
 
 | 层级 | 位置 | 行为 |
 |------|------|------|
-| Layer 1 | `Spapi.search_catalog_items` / `get_item_offers_batch` | 最多 12 次，sleep 递减 |
+| Layer 1 | `Spapi.search_catalog_items` / `get_item_offers_batch` / `get_item_offers` | 最多 12 次，sleep 递减 |
 | Layer 2 | `SpapiUpdateItemOffersTask` / `SpapiUpdateCatalogItemsTask` | `exceptions_to_retry` → sleep 3s 再调 Layer 1 |
 | Layer 3 | `em_celery/tasks/spapi_update_*_task.py` | Celery `Reject` / `Ignore`、Telegram |
 
@@ -410,6 +456,7 @@ flowchart TD
 
 - `SellingApiBadRequestException` 且 message 含 `invalid ASIN` → `SellingApiInvalidAsinException`
 - `SellingApiForbiddenException` → Layer 1 sleep 3s（catalog）或 7s（offer）后抛出
+- **Layer 1 的每次重试都是一次真实 HTTP，不受 Celery `rate_limit` 约束**（Layer 0 只计 task 启动）。所以“1 task = 1 HTTP”仅限成功路径；持续 429/5xx 时单任务可短时发出最多 12 次请求，实际 req/s 会高于 30/m（单条）或 6/m（batch）的设定值
 
 ---
 
@@ -468,6 +515,7 @@ flowchart TD
 | Catalog 业务 task | `em_tasks/tasks/spapi_update_catalog_items_task.py` |
 | Celery 包装 + 凭证 | `em_celery/tasks/base.py`、`em_celery/tasks/spapi_update_*_task.py` |
 | 同步 CLI | `em_celery/tools/spapi_fetch_item_offers_sync.py` |
+| 单 ASIN CLI | `em_celery/tools/spapi_fetch_item_offers.py` |
 | Offer 写 ES | `vendor/dropshipping/dropshipping/utils/offer_services.py` |
 | Catalog 写 ES | `em_tasks/utils/product_service.py` |
 

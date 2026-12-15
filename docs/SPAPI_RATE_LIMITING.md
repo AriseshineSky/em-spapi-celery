@@ -61,6 +61,30 @@ SP-API 使用**令牌桶**：
 
 > 2022 年 changelog 中 batch 曾为 0.5 req/s；2023 年 7 月起默认 **0.1 req/s**。若长期未再变更，文档与线上默认值以 Reference + 响应头为准。
 
+#### Product Pricing — `getItemOffers`（单 ASIN，非 batch）
+
+本项目 `spapi_update_single_item_offer`（由 CLI `spapi_fetch_item_offers` 入队）使用。它是与 `getItemOffersBatch` **独立的 operation**，各占一份 Usage Plan；两者速率配额**不叠加**，但同时消费同一套 `[spapi]` 凭证。
+
+**① 官方配额（Amazon 服务端，全局）**
+
+| 项 | 默认值 | 说明 |
+|----|--------|------|
+| Rate | **0.5 req/s**（持续） | 与 batch 的 0.1 req/s 是两套 Usage Plan，互不占用 |
+| Burst | **1** | `sp_api` SDK 的 docstring 同样标注 Rate .5 / Burst 1（包内 `api/products/products.py:177-188`）；以响应头 `x-amzn-RateLimit-Limit` 为准 |
+| 每请求 ASIN 数 | **1** | 单条接口，无 batch 上限 |
+| 持续吞吐换算 | **30 请求/min** | 0.5 × 60 |
+
+**② 本项目实现（Celery 客户端，单实例）**
+
+| 项 | 值 | 位置 |
+|----|-----|------|
+| Celery task | `spapi_update_single_item_offer` | `em_celery/tasks/spapi_update_item_offers_task.py:78` |
+| `rate_limit` | **`30/m`** → fill_rate = 0.5 次启动/s | 同上（task 装饰器） |
+| 桶 | `TokenBucket(fill_rate, capacity=1)` | `celery/worker/consumer/consumer.py:262` |
+| 生效范围 | **单 Worker 实例**、单 task 名 | 见 §1.6 |
+
+> 上表两段是**两套独立的桶**（§1.6），不是同一个。`30/m ≡ 0.5 req/s` 只是数值相等，因此只在「单实例 + 不触发重试」时对齐；多实例叠加按 §8.2 下调，task 内重试（§4.1 Layer 1）不受 Layer 0 的 30/m 约束。
+
 #### Catalog Items v2022-04-01 — `searchCatalogItems`（identifier / ASIN）
 
 本项目使用 **identifiers + identifiersType=ASIN**（非 keyword 搜索）。
@@ -78,9 +102,12 @@ SP-API 使用**令牌桶**：
 | 官方 operation | 本项目 1 条 Celery task | HTTP 次数 |
 |----------------|-------------------------|-----------|
 | `getItemOffersBatch` | `spapi_update_item_offers` | 1 |
+| `getItemOffers` | `spapi_update_single_item_offer` | 1（1 ASIN） |
 | `searchCatalogItems` | `spapi_update_catalog_items` | 1 |
 
-因此对齐官方限流时，应控制 **集群内 batch HTTP 请求速率**，而不是 ASIN 条数（batch 内 20 ASIN 仍算 1 token）。
+> 上表是**一次成功**的 HTTP 次数。失败重试时每次尝试都是真实 HTTP（§4.1 Layer 1 最多 12 次）且**不经过** Celery `rate_limit`（Layer 0 只计 task 启动），所以持续限流时实际 req/s 会高于桶的设定值。
+
+因此对齐官方限流时，应控制 **集群内 HTTP 请求速率**，而不是 ASIN 条数（batch 内 20 ASIN 仍算 1 token）。
 
 ### 1.5 Celery 官方模型
 
@@ -136,8 +163,12 @@ flowchart LR
 |-----|-------------|------------------------------|----------|
 | Offer batch | **6/min**（0.1/s） | rate_limit **6/m** → **6/min 启动** | **是** |
 | Offer burst | **1** 并发 token | concurrency=**1** → in-flight ≤ 1 | **是** |
+| Offer 单条（`getItemOffers`） | **30/min**（0.5/s） | rate_limit **30/m** → **30/min 启动** | **是** |
+| Offer 单条 burst | **1** | 与 batch 共用 offer 进程池，concurrency=**1** 时 in-flight ≤ 1 | **是**（仅 concurrency=1） |
 | Catalog | **2/s**（120/min） | rate_limit **2/s** → **2/s 启动** | **是** |
 | Catalog burst | **2** | concurrency=**2** → in-flight ≤ 2 | **是**（单机） |
+
+> batch 与单条是**不同 operation**，速率配额各自独立；但两者跑在同一个 offer 池里，**in-flight 相加**。所以 `CELERY_OFFER_CONCURRENCY>1` 会同时破坏两者的 burst 对齐（见 §8.2）。
 
 ---
 
@@ -436,6 +467,7 @@ def is_queue_full(self):
 | 场景 | Offer 启动速率（Layer 0） | Catalog 启动速率 | 对比官方默认 |
 |------|---------------------------|------------------|--------------|
 | 1 台 offer worker（6/m） | 6 batch/min | — | offer **6/min** ✓ |
+| 1 台 offer worker（30/m，单条） | 30 单/min | — | `getItemOffers` **30/min** ✓ |
 | 2 台 offer worker（各 6/m） | 12 batch/min | — | offer **6/min** ✗ |
 | 1 台 catalog worker（2/s） | — | 120/min（2/s） | catalog **120/min** ✓ |
 
@@ -524,6 +556,20 @@ N_workers × (rate_limit_per_min / 60)  ≤  R
 Offer：全集群应 ≤ 1（Amazon burst=1）→ CELERY_OFFER_CONCURRENCY=1
 平均启动间隔 ≥ 1/R ≈ 10s（R=0.1 时），由 rate_limit=6/m 保证
 ```
+
+**Offer 单条（`getItemOffers`）— 默认 R=0.5 req/s，B=1：**
+
+```
+N_workers × (rate_limit_per_min / 60)  ≤  0.5
+⇒  rate_limit_per_min  ≤  30 / N_workers
+```
+
+| 集群单条 offer Worker 实例数 | 每实例 `rate_limit` 上限 | 备注 |
+|------------------------------|--------------------------|------|
+| 1 | **30/m** | 当前代码值，与 0.5 req/s 对齐 |
+| 2 | **15/m** | |
+
+Burst：`Σ(concurrency) ≤ 1`，与 batch 同一约束。单条与 batch 是**不同 operation**，速率配额不叠加；但两者共用同一个 offer 进程池时 **in-flight 相加**——`concurrency=2` 会同时破坏两者的 burst 对齐。另：`getItemOffers` 内部还有最多 12 次重试（§4.1 Layer 1），这些 HTTP **不受** Layer 0 的 30/m 约束。
 
 **Catalog（`searchCatalogItems` by ASIN）— 默认 R=2 req/s，B=2：**
 
