@@ -25,12 +25,12 @@ from em_celery.tools._sender_common import (
 @click.option('-a', '--asin', 'asin', required=True,
               help='The single ASIN to fetch.')
 def fetch_item_offers(broker_url, marketplace, condition, asin):
-  """Enqueue one single-ASIN offer task onto SpapiItemOffersUpdate_{MP}.
+  """Enqueue one single-ASIN offer task onto SpapiSingleItemOfferUpdate_{MP}.
 
   The task name is spapi_update_single_item_offer and runs getItemOffers (not
-  the batch API). It reuses the existing offer queue, so workers already
-  subscribed to SpapiItemOffersUpdate_{MP} consume it with no extra config.
-  The worker writes the same ES document shape as the batch path.
+  the batch API). It has its own queue, so the offer worker must subscribe to
+  SpapiSingleItemOfferUpdate_{MP} (add it to CELERY_OFFER_QUEUES). The worker
+  writes the same ES document shape as the batch path.
 
   Example:
 
@@ -44,7 +44,7 @@ def fetch_item_offers(broker_url, marketplace, condition, asin):
     sys.exit(1)
 
   broker_url = normalize_broker(broker_url)
-  queue = 'SpapiItemOffersUpdate_{}'.format(marketplace.upper())
+  queue = 'SpapiSingleItemOfferUpdate_{}'.format(marketplace.upper())
   connection = broker_connection(broker_url)
 
   result = spapi_update_single_item_offer.apply_async(

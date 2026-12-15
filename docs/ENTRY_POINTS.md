@@ -95,7 +95,7 @@ celery -A em_celery.worker worker \
 | `spapi_catalog_items_task_send_from_es` | `...catalog_items_task_send_from_es:...` | ES |
 | `spapi_all_catalog_items_task_send_from_es` | `...all_catalog_items...:...` | 全 marketplace |
 | `spapi_fetch_item_offers_sync` | `em_celery.tools.spapi_fetch_item_offers_sync:fetch_item_offers_sync` | 同步拉 offer，**不经 Celery、不读队列**（见 [SYNC_FETCH_OFFERS.md](./SYNC_FETCH_OFFERS.md)） |
-| `spapi_fetch_item_offers` | `em_celery.tools.spapi_fetch_item_offers:fetch_item_offers` | 投递单 ASIN offer 任务（`spapi_update_single_item_offer`）到 `SpapiItemOffersUpdate_{MP}`，由 offer worker 执行 |
+| `spapi_fetch_item_offers` | `em_celery.tools.spapi_fetch_item_offers:fetch_item_offers` | 投递单 ASIN offer 任务（`spapi_update_single_item_offer`）到 `SpapiSingleItemOfferUpdate_{MP}`，由 offer worker 执行 |
 | `telegram_test_send` | `em_celery.tools.telegram_test_send:telegram_test_send` | 用与 worker 相同的 `[telegram]` 配置发一条测试消息 |
 
 ### Celery 异常 → Telegram 对照

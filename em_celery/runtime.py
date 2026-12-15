@@ -71,7 +71,7 @@ def get_worker_settings(worker_type: str) -> dict[str, str]:
 
   default_queues = {
     'catalog': 'SpapiCatalogItemsUpdate_US',
-    'offer': 'SpapiItemOffersUpdate_US',
+    'offer': 'SpapiItemOffersUpdate_US,SpapiSingleItemOfferUpdate_US',
   }
 
   queues = _normalize_worker_queues(
@@ -144,7 +144,8 @@ def _split_queues_by_type(combined: str) -> tuple[str | None, str | None]:
       continue
     if queue.startswith('SpapiCatalogItemsUpdate_'):
       catalog.append(queue)
-    elif queue.startswith('SpapiItemOffersUpdate_'):
+    elif queue.startswith('SpapiItemOffersUpdate_') \
+        or queue.startswith('SpapiSingleItemOfferUpdate_'):
       offer.append(queue)
 
   return (

@@ -25,7 +25,7 @@
 CELERY_CATALOG_QUEUES=SpapiCatalogItemsUpdate_US,SpapiCatalogItemsUpdate_UK
 CELERY_CATALOG_CONCURRENCY=2
 
-CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK
+CELERY_OFFER_QUEUES=SpapiItemOffersUpdate_US,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
 CELERY_OFFER_CONCURRENCY=1
 ```
 
@@ -34,7 +34,7 @@ CELERY_OFFER_CONCURRENCY=1
 也支持 legacy 合并写法（会按队列名前缀自动拆分）：
 
 ```ini
-CELERY_QUEUES=SpapiCatalogItemsUpdate_US,SpapiItemOffersUpdate_US,SpapiCatalogItemsUpdate_UK,SpapiItemOffersUpdate_UK
+CELERY_QUEUES=SpapiCatalogItemsUpdate_US,SpapiItemOffersUpdate_US,SpapiCatalogItemsUpdate_UK,SpapiItemOffersUpdate_UK,SpapiSingleItemOfferUpdate_US,SpapiSingleItemOfferUpdate_UK
 CELERY_CONCURRENCY=2
 ```
 

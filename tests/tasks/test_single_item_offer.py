@@ -217,7 +217,7 @@ class SingleItemOfferSenderCliTest(unittest.TestCase):
     mock_conn.assert_called_once_with('redis://broker/0')
     mock_task.apply_async.assert_called_once_with(
       args=('us', ASIN, 'new'),
-      queue='SpapiItemOffersUpdate_US',
+      queue='SpapiSingleItemOfferUpdate_US',
       connection='conn',
     )
 

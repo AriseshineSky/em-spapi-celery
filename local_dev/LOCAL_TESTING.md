@@ -199,6 +199,7 @@ spapi_fetch_item_offers_sync -m us -a B0D1XD1ZV3
 |------|-----------|
 | catalog | `SpapiCatalogItemsUpdate_{MARKETPLACE}`，如 `SpapiCatalogItemsUpdate_US` |
 | offer | `SpapiItemOffersUpdate_{MARKETPLACE}`，如 `SpapiItemOffersUpdate_US` |
+| offer（单 ASIN） | `SpapiSingleItemOfferUpdate_{MARKETPLACE}`，如 `SpapiSingleItemOfferUpdate_US` |
 
 Worker 的 `-Q` 必须包含 sender 写入的队列，否则消息会堆积。
 

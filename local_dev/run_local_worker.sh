@@ -16,7 +16,7 @@ MARKETPLACE="${MARKETPLACE^^}"
 
 export BROKER_URL
 
-QUEUES="SpapiCatalogItemsUpdate_${MARKETPLACE},SpapiItemOffersUpdate_${MARKETPLACE}"
+QUEUES="SpapiCatalogItemsUpdate_${MARKETPLACE},SpapiItemOffersUpdate_${MARKETPLACE},SpapiSingleItemOfferUpdate_${MARKETPLACE}"
 
 echo "Broker:  $BROKER_URL"
 echo "Queues:  $QUEUES"

@@ -200,7 +200,7 @@ spapi_fetch_item_offers_sync -m ca -c new -b 10 -a B0XXXXXX
 spapi_fetch_item_offers -m us -a B0D1XD1ZV3
 ```
 
-`spapi_fetch_item_offers` 是**异步变体**（不在本脚本内直接执行）：它向 `SpapiItemOffersUpdate_{MP}` 队列投递任务 `spapi_update_single_item_offer`，由已监听该队列的 offer worker 消费并写 ES。底层调 `getItemOffers` 单条接口（非 batch），但 ES 文档结构与 batch 路径完全相同（同样经 `SpItemOfferBatchConverter`，`summary` 仍为 `''`）。
+`spapi_fetch_item_offers` 是**异步变体**（不在本脚本内直接执行）：它向独立队列 `SpapiSingleItemOfferUpdate_{MP}` 投递任务 `spapi_update_single_item_offer`，由已监听该队列的 offer worker 消费并写 ES（部署时需把该队列加入 `CELERY_OFFER_QUEUES`）。底层调 `getItemOffers` 单条接口（非 batch），但 ES 文档结构与 batch 路径完全相同（同样经 `SpItemOfferBatchConverter`，`summary` 仍为 `''`）。
 
 **依赖：**
 
