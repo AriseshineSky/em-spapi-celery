@@ -56,5 +56,5 @@ data/
 tmp/
 
 # Real VM inventories contain server IPs; keep them local only
-ansible/vm.md
-ansible/vm_marketplaces.tsv
+ansible/spapi_vm_ips.tsv
+ansible/inventory/hosts.ini

@@ -18,7 +18,7 @@
 set -euo pipefail
 
 IP="${1:?usage: $0 <vm-ip>}"
-SSH_USER="${SSH_USER:-sky}"
+SSH_USER="${SSH_USER:-Admin}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/google_compute_engine}"
 REPO=/home/Admin/em-spapi-celery
 UV=/home/Admin/.local/bin/uv
