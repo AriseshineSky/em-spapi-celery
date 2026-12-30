@@ -15,9 +15,17 @@ if [[ ! -f "$TSV" ]]; then
   exit 1
 fi
 
-tail -n +2 "$TSV" | while IFS=$'\t' read -r _region ip _rest; do
+# Read the list on fd 3: ssh inherits stdin, so a list piped into the loop would
+# be swallowed by the first ssh (or fed to its remote shell as commands).
+failed=0
+while IFS=$'\t' read -r _region ip _rest <&3; do
   [[ -z "${ip//[[:space:]]/}" ]] && continue
 
   echo "==> ${SSH_USER}@${ip}"
-  ssh -o ConnectTimeout=10 "${SSH_USER}@${ip}" "$@"
-done
+  if ! ssh -o ConnectTimeout=10 "${SSH_USER}@${ip}" "$@"; then
+    echo "FAILED: ${ip}" >&2
+    failed=1
+  fi
+done 3< <(tail -n +2 "$TSV")
+
+exit "$failed"
